@@ -1,13 +1,14 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Link, useParams } from "react-router-dom";
+import { Link, useNavigate, useParams } from "react-router-dom";
 import { detectOverallocations } from "@atelier/scheduling-engine";
 import { ConfirmDialog } from "../components/ConfirmDialog";
 import { EvmSCurve } from "../components/EvmSCurve";
-import { Gantt, GanttHeader } from "../components/Gantt";
+import { Gantt, GanttHeader, ROW_H } from "../components/Gantt";
 import { TaskGrid } from "../components/TaskGrid";
 import { TaskInspector } from "../components/TaskInspector";
 import { HealthBadge, StatusSelect } from "../components/badges";
 import {
+  ChatIcon,
   DocIcon,
   DownloadIcon,
   FlagIcon,
@@ -22,7 +23,7 @@ import {
   UploadIcon,
 } from "../components/icons";
 import { exportGanttPng } from "../export-gantt";
-import { exportProjectCsv } from "../export";
+import { downloadImportTemplate, exportProjectCsv } from "../export";
 import { parseImportFile } from "../import-file";
 import type { Task } from "@atelier/scheduling-engine";
 import type { Dependency } from "@atelier/scheduling-engine";
@@ -37,6 +38,10 @@ import {
 } from "../domain";
 import { buildRange } from "../gantt-utils";
 import { evmSeriesOf, metricsOf, scheduleOf, useStore } from "../store";
+import { scrollTopForRow } from "../task-scroll";
+import { getCurrentUser } from "../auth";
+import { isDesktopShell } from "../api-url";
+import { resolveUserByLabel } from "../users-api";
 import "../styles/project.css";
 import "../styles/inspector.css";
 
@@ -99,9 +104,14 @@ function ProjectViewBody({ project, portfolio }: { project: Project; portfolio: 
   const [importErrors, setImportErrors] = useState<string | null>(null);
   const [exportingGantt, setExportingGantt] = useState(false);
   const [baselineMenuOpen, setBaselineMenuOpen] = useState(false);
+  const [contactError, setContactError] = useState<string | null>(null);
+  const [contacting, setContacting] = useState(false);
 
   const importInputRef = useRef<HTMLInputElement>(null);
   const baselineMenuRef = useRef<HTMLDivElement>(null);
+  const ganttBodyRef = useRef<HTMLDivElement>(null);
+  const [revealTaskId, setRevealTaskId] = useState<string | null>(null);
+  const navigate = useNavigate();
 
   useEffect(() => {
     if (!baselineMenuOpen) return;
@@ -132,6 +142,17 @@ function ProjectViewBody({ project, portfolio }: { project: Project; portfolio: 
     return schedule.outline.filter((id) => !hidden(id));
   }, [schedule, collapsed, tasksById]);
 
+  useEffect(() => {
+    if (!revealTaskId) return;
+    const index = visibleIds.indexOf(revealTaskId);
+    if (index < 0) return;
+    const viewport = ganttBodyRef.current?.clientHeight ?? 0;
+    const top = scrollTopForRow(index, ROW_H, viewport);
+    if (ganttBodyRef.current) ganttBodyRef.current.scrollTop = top;
+    if (gridBodyRef.current) gridBodyRef.current.scrollTop = top;
+    setRevealTaskId(null);
+  }, [revealTaskId, visibleIds]);
+
   const range = useMemo(
     () => buildRange(project.projectStart, schedule.projectFinishDate),
     [project.projectStart, schedule.projectFinishDate],
@@ -150,6 +171,33 @@ function ProjectViewBody({ project, portfolio }: { project: Project; portfolio: 
     () => new Set(overallocations.map((o) => o.resourceId)).size,
     [overallocations],
   );
+
+  async function contactManager() {
+    setContactError(null);
+    setContacting(true);
+    try {
+      const me = getCurrentUser();
+      const resolved = await resolveUserByLabel(project.manager);
+      const link = `${window.location.origin}${window.location.pathname}#/projets/${project.id}`;
+      const prefill = `À propos du projet « ${project.name} » (${project.code}) : ${link}\n\n`;
+      // Target the resolved member's thread; if it can't be resolved, it's the
+      // viewer themselves, or it's another admin, fall back to "my own thread
+      // with the admins" — makes sense for a member, and is a dead end for an
+      // admin (no default thread to pick), surfaced as an explicit message.
+      const memberId = resolved && resolved.role === "member" && resolved.id !== me.id ? resolved.id : undefined;
+      if (!memberId && me.role === "admin") {
+        setContactError(
+          resolved
+            ? `« ${project.manager} » est un compte administrateur, pas un membre — pas de fil dédié.`
+            : `Aucun compte ne correspond à « ${project.manager} ».`,
+        );
+        return;
+      }
+      navigate("/messages", { state: { memberId, prefill } });
+    } finally {
+      setContacting(false);
+    }
+  }
 
   function onGanttScroll(e: React.UIEvent<HTMLDivElement>) {
     const el = e.currentTarget;
@@ -179,9 +227,9 @@ function ProjectViewBody({ project, portfolio }: { project: Project; portfolio: 
     importProjectTasks(project.id, result.tasks, result.dependencies);
   }
 
-  function applyImport() {
+  function applyImport(mode: "replace" | "append") {
     if (pendingImportTasks) {
-      importProjectTasks(project.id, pendingImportTasks, pendingImportDeps ?? []);
+      importProjectTasks(project.id, pendingImportTasks, pendingImportDeps ?? [], mode);
     }
     setPendingImportTasks(null);
     setPendingImportDeps(null);
@@ -204,8 +252,12 @@ function ProjectViewBody({ project, portfolio }: { project: Project; portfolio: 
         <div className="project-toolbar">
           <div className="tb-cluster" role="group" aria-label="Édition des tâches">
             <button
+              type="button"
               className="tb-btn tb-accent"
-              onClick={() => addTask(project.id)}
+              onClick={() => {
+                const id = addTask(project.id);
+                if (id) setRevealTaskId(id);
+              }}
               title="Ajouter une tâche racine vide"
             >
               <PlusIcon />
@@ -369,6 +421,15 @@ function ProjectViewBody({ project, portfolio }: { project: Project; portfolio: 
             </button>
             <button
               className="tb-btn"
+              onClick={downloadImportTemplate}
+              title="Télécharger un modèle CSV pour l'import de tâches"
+              aria-label="Télécharger le modèle d'import"
+            >
+              <DocIcon />
+              <span className="tb-label tier1">Modèle</span>
+            </button>
+            <button
+              className="tb-btn"
               onClick={() => exportProjectCsv(project, schedule, portfolio.resources)}
               title="Exporter les tâches en CSV"
               aria-label="Exporter en CSV"
@@ -412,6 +473,21 @@ function ProjectViewBody({ project, portfolio }: { project: Project; portfolio: 
               <span className="tb-label tier1">Rapport</span>
             </Link>
           </div>
+
+          {!isDesktopShell() && (
+            <div className="tb-cluster" role="group" aria-label="Communication">
+              <button
+                className="tb-btn"
+                disabled={contacting}
+                onClick={() => void contactManager()}
+                title={`Démarrer une discussion avec ${project.manager}, en partageant le lien de ce projet`}
+                aria-label="Contacter le responsable"
+              >
+                <ChatIcon />
+                <span className="tb-label tier1">{contacting ? "…" : "Contacter le responsable"}</span>
+              </button>
+            </div>
+          )}
 
           <div className="zoom-switch" role="group" aria-label="Échelle de temps">
             {ZOOMS.map((z, i) => (
@@ -633,6 +709,7 @@ function ProjectViewBody({ project, portfolio }: { project: Project; portfolio: 
               visibleIds={visibleIds}
               collapsed={collapsed}
               selectedTaskId={selectedTaskId}
+              requestEditId={revealTaskId}
               onToggle={toggleCollapse}
               onSelect={selectTask}
               onUpdate={(taskId, patch) => updateTask(project.id, taskId, patch)}
@@ -648,7 +725,7 @@ function ProjectViewBody({ project, portfolio }: { project: Project; portfolio: 
           <div className="gantt-head" ref={ganttHeadRef}>
             <GanttHeader range={range} dayWidth={dw} />
           </div>
-          <div className="gantt-body" onScroll={onGanttScroll}>
+          <div className="gantt-body" ref={ganttBodyRef} onScroll={onGanttScroll}>
             <Gantt
               project={project}
               schedule={schedule}
@@ -690,15 +767,17 @@ function ProjectViewBody({ project, portfolio }: { project: Project; portfolio: 
 
       {confirmImport && pendingImportTasks && (
         <ConfirmDialog
-          title="Remplacer les tâches ?"
-          message={`${project.tasks.length} tâche${project.tasks.length > 1 ? "s" : ""} existante${project.tasks.length > 1 ? "s" : ""} seront remplacées par ${pendingImportTasks.length} tâche${pendingImportTasks.length > 1 ? "s" : ""} importée${pendingImportTasks.length > 1 ? "s" : ""}. Les dépendances et feuilles de temps liées seront supprimées.`}
-          confirmLabel="Importer"
+          title="Importer dans un projet existant"
+          message={`Ce projet contient ${project.tasks.length} tâche${project.tasks.length > 1 ? "s" : ""}. Ajouter les ${pendingImportTasks.length} tâche${pendingImportTasks.length > 1 ? "s" : ""} importée${pendingImportTasks.length > 1 ? "s" : ""} à la suite, ou tout remplacer ? Le remplacement supprime les tâches existantes, leurs dépendances et leurs feuilles de temps.`}
+          confirmLabel="Ajouter à la suite"
+          secondaryLabel="Remplacer tout"
+          onSecondary={() => applyImport("replace")}
           onCancel={() => {
             setConfirmImport(false);
             setPendingImportTasks(null);
             setPendingImportDeps(null);
           }}
-          onConfirm={applyImport}
+          onConfirm={() => applyImport("append")}
         />
       )}
 
@@ -714,6 +793,15 @@ function ProjectViewBody({ project, portfolio }: { project: Project; portfolio: 
             setConfirmDeleteTask(false);
           }}
         />
+      )}
+
+      {contactError && (
+        <div className="project-import-error" role="alert">
+          <pre>{contactError}</pre>
+          <button className="hint-close" onClick={() => setContactError(null)} aria-label="Fermer">
+            ✕
+          </button>
+        </div>
       )}
 
       {importErrors && (

@@ -33,6 +33,7 @@ import {
   type BaselineVersion,
   type ProgressMode,
 } from "./domain";
+import { prepareAppendedImport } from "./import";
 import { applyProgressMode } from "./progress";
 import {
   AccessRevokedError,
@@ -172,8 +173,8 @@ interface AppState {
   /** Define a new task-level custom field. */
   addCustomField: (field: CustomFieldDef) => void;
   removeCustomField: (id: string) => void;
-  /** Append a new empty leaf task at root level. */
-  addTask: (projectId: string) => void;
+  /** Append a new empty leaf task at root level. Returns its id, or null if the project is missing. */
+  addTask: (projectId: string) => string | null;
   /** Append a new leaf task as a child of parentTaskId. */
   addSubTask: (projectId: string, parentTaskId: string) => void;
   /** Indent: make the task a child of its previous sibling (that sibling becomes a summary). */
@@ -185,7 +186,12 @@ interface AppState {
   /** Delete a task and its whole subtree, plus any dependency touching them. */
   deleteTask: (projectId: string, taskId: string) => void;
   /** Replace all project tasks (and dependencies) from an imported file. */
-  importProjectTasks: (projectId: string, tasks: Task[], dependencies?: Dependency[]) => void;
+  importProjectTasks: (
+    projectId: string,
+    tasks: Task[],
+    dependencies?: Dependency[],
+    mode?: "replace" | "append",
+  ) => void;
   /** Retry a failed autosave with the current in-memory portfolio. */
   retrySync: () => void;
   /** Session-only (not persisted) history, capped at UNDO_LIMIT entries each way. */
@@ -872,13 +878,16 @@ export const useStore = create<AppState>()((set, get) => ({
       },
     })),
 
-  addTask: (projectId) =>
+  addTask: (projectId) => {
+    const id = `${projectId}-t-${Math.random().toString(36).slice(2, 6)}`;
+    let created = false;
     set((s) => {
       const project = s.portfolio.projects.find((p) => p.id === projectId);
       if (!project) return s;
+      created = true;
       const maxOrder = project.tasks.reduce((m, t) => Math.max(m, t.order), -1);
       const newTask: Task = {
-        id: `${projectId}-t-${Math.random().toString(36).slice(2, 6)}`,
+        id,
         name: "Nouvelle tâche",
         parentId: null,
         order: maxOrder + 1,
@@ -887,6 +896,7 @@ export const useStore = create<AppState>()((set, get) => ({
         assignments: [],
       };
       return {
+        selectedTaskId: id,
         portfolio: {
           ...s.portfolio,
           projects: s.portfolio.projects.map((p) =>
@@ -894,7 +904,9 @@ export const useStore = create<AppState>()((set, get) => ({
           ),
         },
       };
-    }),
+    });
+    return created ? id : null;
+  },
 
   addSubTask: (projectId, parentTaskId) =>
     set((s) => {
@@ -1061,13 +1073,23 @@ export const useStore = create<AppState>()((set, get) => ({
     }
   },
 
-  importProjectTasks: (projectId, tasks, dependencies = []) => {
+  importProjectTasks: (projectId, tasks, dependencies = [], mode = "replace") => {
     const project = get().portfolio.projects.find((p) => p.id === projectId);
     if (!project) return;
-    const taskIds = new Set(tasks.map((t) => t.id));
+    const append = mode === "append";
+    const merged = append
+      ? prepareAppendedImport(
+          project.tasks,
+          { tasks, dependencies },
+          Math.random().toString(36).slice(2, 7),
+        )
+      : { tasks, dependencies };
+    const nextTasks = append ? [...project.tasks, ...merged.tasks] : merged.tasks;
+    const nextDeps = append ? [...project.dependencies, ...merged.dependencies] : merged.dependencies;
+    const taskIds = new Set(nextTasks.map((t) => t.id));
     set((s) => ({
       selectedTaskId: s.selectedTaskId && taskIds.has(s.selectedTaskId) ? s.selectedTaskId : null,
-      collapsed: {},
+      collapsed: append ? s.collapsed : {},
       portfolio: {
         ...s.portfolio,
         projects: s.portfolio.projects.map((p) =>
@@ -1075,8 +1097,8 @@ export const useStore = create<AppState>()((set, get) => ({
             ? p
             : maybePromoteToEnCours({
                 ...p,
-                tasks,
-                dependencies,
+                tasks: nextTasks,
+                dependencies: nextDeps,
                 timesheets: (p.timesheets ?? []).filter((e) => taskIds.has(e.taskId)),
               }),
         ),
@@ -1086,7 +1108,7 @@ export const useStore = create<AppState>()((set, get) => ({
       entityType: "project",
       entityId: projectId,
       action: "update",
-      summary: `Import de ${tasks.length} tâches dans « ${project.name} »`,
+      summary: `Import de ${tasks.length} tâches dans « ${project.name} » (${append ? "ajout" : "remplacement"})`,
     });
   },
 
@@ -1099,7 +1121,7 @@ export const useStore = create<AppState>()((set, get) => ({
     const prev = undoStack.pop()!;
     redoStack.push(get().portfolio);
     applyingHistory = true;
-    set({ portfolio: prev });
+    set({ portfolio: prev, selectedTaskId: keptSelection(prev, get().selectedTaskId) });
     applyingHistory = false;
     useStore.setState({ canUndo: undoStack.length > 0, canRedo: redoStack.length > 0 });
   },
@@ -1109,7 +1131,7 @@ export const useStore = create<AppState>()((set, get) => ({
     const next = redoStack.pop()!;
     undoStack.push(get().portfolio);
     applyingHistory = true;
-    set({ portfolio: next });
+    set({ portfolio: next, selectedTaskId: keptSelection(next, get().selectedTaskId) });
     applyingHistory = false;
     useStore.setState({ canUndo: undoStack.length > 0, canRedo: redoStack.length > 0 });
   },
@@ -1128,6 +1150,11 @@ let saveTimer: ReturnType<typeof setTimeout> | null = null;
  * plain module arrays rather than in zustand state: only the booleans need to
  * be reactive, not the (potentially large) snapshot payloads themselves.
  */
+function keptSelection(portfolio: Portfolio, selectedTaskId: string | null): string | null {
+  if (!selectedTaskId) return null;
+  return portfolio.projects.some((p) => p.tasks.some((t) => t.id === selectedTaskId)) ? selectedTaskId : null;
+}
+
 const UNDO_LIMIT = 50;
 let undoStack: Portfolio[] = [];
 let redoStack: Portfolio[] = [];

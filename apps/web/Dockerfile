@@ -2,7 +2,7 @@
 # workspace package depends on the sibling @atelier/scheduling-engine package
 # via the pnpm "workspace:*" protocol.
 
-FROM node:22-slim AS base
+FROM node:24-slim AS base
 RUN corepack enable && corepack prepare pnpm@10.8.1 --activate
 WORKDIR /repo
 

@@ -376,6 +376,20 @@ export function RedoIcon() {
   );
 }
 
+export function ChatIcon() {
+  return (
+    <svg {...base}>
+      <path
+        d="M2 3.5h12v7H6.5L3.5 13V10.5H2v-7Z"
+        stroke="currentColor"
+        strokeWidth="1.2"
+        strokeLinejoin="round"
+      />
+      <path d="M4.5 6.2h7M4.5 8.2h4.5" stroke="currentColor" strokeWidth="1.1" strokeLinecap="round" />
+    </svg>
+  );
+}
+
 export function ChevronLeftIcon() {
   return (
     <svg {...base}>

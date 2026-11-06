@@ -17,6 +17,8 @@ interface Props {
   visibleIds: string[];
   collapsed: Record<string, boolean>;
   selectedTaskId: string | null;
+  /** When set, open the name cell of this task for immediate editing. */
+  requestEditId?: string | null;
   onToggle: (taskId: string) => void;
   onSelect: (taskId: string) => void;
   onUpdate: (taskId: string, patch: Partial<Task>) => void;
@@ -79,6 +81,7 @@ export function TaskGrid({
   visibleIds,
   collapsed,
   selectedTaskId,
+  requestEditId,
   onToggle,
   onSelect,
   onUpdate,
@@ -87,6 +90,10 @@ export function TaskGrid({
   resources,
 }: Props) {
   const [edit, setEdit] = useState<EditState | null>(null);
+  useEffect(() => {
+    if (!requestEditId) return;
+    setEdit({ taskId: requestEditId, field: "name" });
+  }, [requestEditId]);
   const [dragId, setDragId] = useState<string | null>(null);
   const [dropTarget, setDropTarget] = useState<{ id: string; place: "before" | "after" } | null>(null);
   const tasksById = new Map(project.tasks.map((t) => [t.id, t]));

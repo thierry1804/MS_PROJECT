@@ -1,5 +1,6 @@
 import { taskPlannedCost, type Resource, type ScheduleResult } from "@atelier/scheduling-engine";
 import type { Project } from "./domain";
+import { IMPORT_TEMPLATE } from "./import";
 
 function triggerDownload(filename: string, blob: Blob) {
   const url = URL.createObjectURL(blob);
@@ -86,4 +87,12 @@ export function exportProjectCsv(project: Project, schedule: ScheduleResult, res
 export function downloadJson(filename: string, data: unknown) {
   const blob = new Blob([JSON.stringify(data, null, 2)], { type: "application/json" });
   triggerDownload(filename, blob);
+}
+
+/** Downloads a ready-to-fill CSV matching the import format (";" delimiter, UTF-8 BOM). */
+export function downloadImportTemplate() {
+  const blob = new Blob(["\uFEFF" + IMPORT_TEMPLATE.replace(/\r?\n/g, "\r\n")], {
+    type: "text/csv;charset=utf-8",
+  });
+  triggerDownload("modele-import-taches.csv", blob);
 }

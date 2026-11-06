@@ -3,12 +3,13 @@ import { apiUrl } from "./api-url";
 export type Role = "admin" | "member";
 
 export interface AuthUser {
+  id: string | null;
   email: string | null;
   role: Role;
 }
 
-/** Populated by fetchMe()/login() so Shell/UsersView can read the role without re-plumbing the store. */
-let currentUser: AuthUser = { email: null, role: "admin" };
+/** Populated by fetchMe()/login() so Shell/UsersView can read identity without re-plumbing the store. */
+let currentUser: AuthUser = { id: null, email: null, role: "admin" };
 
 export function getCurrentUser(): AuthUser {
   return currentUser;

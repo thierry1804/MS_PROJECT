@@ -290,6 +290,8 @@ model User {
 
   projectAccess ProjectAccess[]
   notifications Notification[]
+  conversation  Conversation?
+  readMarkers   ConversationRead[]
 
   @@map("user")
 }
@@ -329,6 +331,49 @@ model Notification {
 
   @@index([userId, read])
   @@map("notification")
+}
+
+/// One thread per member, shared with every admin — "contact support" model,
+/// not 1:1 DMs. Any admin can read and reply; the member sees one conversation.
+model Conversation {
+  id        String   @id @default(cuid())
+  memberId  String   @unique @map("member_id")
+  member    User     @relation(fields: [memberId], references: [id], onDelete: Cascade)
+  createdAt DateTime @default(now()) @map("created_at")
+
+  messages Message[]
+  reads    ConversationRead[]
+
+  @@map("conversation")
+}
+
+/// senderId is a plain string, not a relation: deleting a user must never cascade
+/// away the message history other participants can still see (same reasoning as
+/// ProjectAccess.projectId elsewhere in this schema — historical reference, not a
+/// row this table owns the lifecycle of).
+model Message {
+  id             String       @id @default(cuid())
+  conversationId String       @map("conversation_id")
+  conversation   Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  senderId       String       @map("sender_id")
+  body           String
+  createdAt      DateTime     @default(now()) @map("created_at")
+
+  @@index([conversationId, createdAt])
+  @@map("message")
+}
+
+/// Per-viewer read marker (a conversation has multiple readers: the member + every
+/// admin), so unread counts/badges differ per person even though the thread is shared.
+model ConversationRead {
+  conversationId String       @map("conversation_id")
+  conversation   Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  userId         String       @map("user_id")
+  user           User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  lastReadAt     DateTime     @default(now()) @map("last_read_at")
+
+  @@id([conversationId, userId])
+  @@map("conversation_read")
 }
 
 /// Copilot learning memory — singleton per portfolio, synced separately from portfolio PUT.

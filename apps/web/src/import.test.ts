@@ -5,6 +5,7 @@ import {
   parseCsvText,
   parseImportDate,
   parseImportRows,
+  prepareAppendedImport,
 } from "./import";
 import { daysToHours, parseDurationDays } from "./duration";
 
@@ -149,5 +150,22 @@ describe("parseImportRows", () => {
 1;Tâche;B;1;;`;
     const { errors } = parseImportRows(parseCsvText(csv), opts);
     expect(errors.some((e) => e.message.includes("dupliqué"))).toBe(true);
+  });
+});
+
+describe("prepareAppendedImport", () => {
+  it("re-keys ids and appends roots after existing ones, no collisions", () => {
+    const first = parseImportRows(parseCsvText(IMPORT_TEMPLATE), opts);
+    const second = parseImportRows(parseCsvText(IMPORT_TEMPLATE), opts);
+    const out = prepareAppendedImport(first.tasks, second, "x");
+    const ids = new Set([...first.tasks, ...out.tasks].map((t) => t.id));
+    expect(ids.size).toBe(first.tasks.length + out.tasks.length);
+    const roots = out.tasks.filter((t) => t.parentId === null);
+    expect(Math.min(...roots.map((t) => t.order))).toBe(2);
+    for (const t of out.tasks) if (t.parentId) expect(ids.has(t.parentId)).toBe(true);
+    for (const d of out.dependencies) {
+      expect(ids.has(d.predecessorId)).toBe(true);
+      expect(ids.has(d.successorId)).toBe(true);
+    }
   });
 });

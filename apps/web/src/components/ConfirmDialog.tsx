@@ -7,6 +7,9 @@ interface Props {
   confirmLabel?: string;
   cancelLabel?: string;
   danger?: boolean;
+  /** Optional extra action shown between Cancel and the main button. */
+  secondaryLabel?: string;
+  onSecondary?: () => void;
   onConfirm: () => void;
   onCancel: () => void;
 }
@@ -17,6 +20,8 @@ export function ConfirmDialog({
   confirmLabel = "Confirmer",
   cancelLabel = "Annuler",
   danger,
+  secondaryLabel,
+  onSecondary,
   onConfirm,
   onCancel,
 }: Props) {
@@ -50,6 +55,11 @@ export function ConfirmDialog({
             <button className="modal-btn ghost" onClick={onCancel}>
               {cancelLabel}
             </button>
+            {secondaryLabel && onSecondary && (
+              <button className="modal-btn ghost" onClick={onSecondary}>
+                {secondaryLabel}
+              </button>
+            )}
             <button
               className={`modal-btn ${danger ? "danger" : "primary"}`}
               onClick={onConfirm}

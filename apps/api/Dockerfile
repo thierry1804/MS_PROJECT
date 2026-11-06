@@ -2,7 +2,7 @@
 # workspace package depends on the sibling @atelier/scheduling-engine package
 # via the pnpm "workspace:*" protocol.
 
-FROM node:22-slim AS base
+FROM node:24-slim AS base
 # Prisma's native query engine needs OpenSSL; without it, it silently
 # defaults to a guessed version and can fail to connect at runtime.
 RUN apt-get update && apt-get install -y --no-install-recommends openssl \

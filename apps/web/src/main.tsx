@@ -22,6 +22,7 @@ import { RouteErrorView } from "./views/RouteErrorView";
 import { SettingsView } from "./views/SettingsView";
 import { TimesheetView } from "./views/TimesheetView";
 import { UsersView } from "./views/UsersView";
+import { MessagesView } from "./views/MessagesView";
 
 const router = createHashRouter([
   {
@@ -38,6 +39,7 @@ const router = createHashRouter([
       appRoute("/raid", <RaidView />),
       appRoute("/journal", <AuditLogView />),
       appRoute("/utilisateurs", <UsersView />),
+      appRoute("/messages", <MessagesView />),
       appRoute("/parametres", <SettingsView />),
       { path: "*", element: <NotFoundView /> },
     ],

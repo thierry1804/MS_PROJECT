@@ -3,6 +3,7 @@ import { NavLink, Outlet, useLocation } from "react-router-dom";
 import { CommandPalette } from "./components/CommandPalette";
 import { CopilotPanel } from "./components/CopilotPanel";
 import {
+  ChatIcon,
   ChevronLeftIcon,
   ChevronRightIcon,
   DemandsNavIcon,
@@ -24,6 +25,7 @@ import { useStore, type SyncStatus } from "./store";
 import { dismissSyncConflict } from "./sync";
 import { getCurrentUser, logout, sendHeartbeat, type Role } from "./auth";
 import { isDesktopShell } from "./api-url";
+import { fetchUnreadMessageCount, subscribeChatEvents } from "./messages-api";
 import { portfolioSidebarLabel, type Health } from "./domain";
 import "./styles/palette.css";
 
@@ -72,6 +74,7 @@ export const NAV_ITEMS: NavItem[] = [
   { to: "/raid", label: "Registre RAID", icon: <RaidNavIcon />, requiresProjects: true },
   { to: "/journal", label: "Journal d'activité", icon: <JournalNavIcon />, adminOnly: true },
   { to: "/utilisateurs", label: "Utilisateurs", icon: <UsersNavIcon />, adminOnly: true, desktopHidden: true },
+  { to: "/messages", label: "Messages", icon: <ChatIcon />, desktopHidden: true },
   { to: "/parametres", label: "Paramètres", icon: <SettingsNavIcon /> },
 ];
 
@@ -117,6 +120,28 @@ export function Shell() {
   const role = getCurrentUser().role;
   const hasProjects = projects.length > 0;
   const items = useMemo(() => visibleNavItems(role, hasProjects), [role, hasProjects]);
+  const [unreadMessages, setUnreadMessages] = useState(0);
+
+  useEffect(() => {
+    if (isDesktopShell()) return;
+    let active = true;
+    async function refresh() {
+      try {
+        const count = await fetchUnreadMessageCount();
+        if (active) setUnreadMessages(count);
+      } catch {
+        // best-effort — a failed badge refresh must not surface as an error
+      }
+    }
+    void refresh();
+    const timer = setInterval(refresh, 20_000);
+    const unsubscribe = subscribeChatEvents(() => void refresh());
+    return () => {
+      active = false;
+      clearInterval(timer);
+      unsubscribe();
+    };
+  }, []);
 
   function toggleCopilot() {
     setCopilotOpen((prev) => {
@@ -232,6 +257,9 @@ export function Shell() {
           >
             <span className="nav-icon">{item.icon}</span>
             <span className="nav-label">{item.label}</span>
+            {item.to === "/messages" && unreadMessages > 0 && (
+              <span className="nav-badge">{unreadMessages > 9 ? "9+" : unreadMessages}</span>
+            )}
           </NavLink>
         ))}
         {role === "member" && !hasProjects && (

@@ -34,7 +34,7 @@ import {
   verifySessionToken,
 } from "./auth.js";
 import { getAccessScope, getClientIp, requireAdmin } from "./access.js";
-import { createUser, deleteUser, listUsers, updateUser, UserError } from "./users.js";
+import { createUser, deleteUser, listUsers, resolveUserByLabel, updateUser, UserError } from "./users.js";
 import { listAccessForUser, setAccessForUser } from "./project-access.js";
 import {
   detectRaidAssignmentsAndNotify,
@@ -44,6 +44,16 @@ import {
   snapshotRaidOwners,
 } from "./notifications.js";
 import { addPortfolioEventClient, broadcastPortfolioChanged, removePortfolioEventClient } from "./events.js";
+import {
+  addChatClient,
+  broadcastChatMessage,
+  getMessages,
+  getUnreadCount,
+  listConversationsForAdmin,
+  markRead,
+  removeChatClient,
+  sendMessage,
+} from "./messages.js";
 
 function isDatabaseUnreachable(err: unknown): boolean {
   if (!err || typeof err !== "object") return false;
@@ -143,7 +153,7 @@ app.post("/api/auth/login", async (req, reply) => {
     data: { lastLoginAt: new Date(), lastLoginIp: getClientIp(req) },
   });
   reply.header("set-cookie", serializeSessionCookie(createSessionToken(user.id), isProd));
-  return { ok: true, email: user.email, role: user.role };
+  return { ok: true, id: user.id, email: user.email, role: user.role };
 });
 
 app.post("/api/auth/heartbeat", async (req) => {
@@ -166,10 +176,10 @@ app.post("/api/auth/logout", async (_req, reply) => {
 });
 
 app.get("/api/auth/me", async (req, reply) => {
-  if (isDesktopMode) return { email: null, desktop: true, role: "admin" };
+  if (isDesktopMode) return { id: null, email: null, desktop: true, role: "admin" };
   const user = await prisma.user.findUnique({ where: { id: req.userId } });
   if (!user) return reply.code(401).send({ error: "Non authentifié." });
-  return { email: user.email, role: user.role };
+  return { id: user.id, email: user.email, role: user.role };
 });
 
 app.get("/api/portfolio/events", async (req, reply) => {
@@ -263,6 +273,18 @@ app.get("/api/users", async (req, reply) => {
   return listUsers(prisma);
 });
 
+// Any authenticated user may resolve a free-text label (Project.manager, Risk.owner,
+// ...) to an account — needed so "start a conversation with the project's manager"
+// works for a member too, not just admins. The label itself (a manager's name) is
+// already visible to everyone in the portfolio, so this leaks nothing new.
+app.get("/api/users/resolve", async (req, reply) => {
+  if (isDesktopMode) return reply.code(404).send(DESKTOP_404);
+  if (!req.userId) return reply.code(401).send({ error: "Non authentifié." });
+  const { label } = req.query as { label?: string };
+  if (!label) return reply.code(400).send({ error: "label requis." });
+  return resolveUserByLabel(prisma, label);
+});
+
 app.post("/api/users", async (req, reply) => {
   if (isDesktopMode) return reply.code(404).send(DESKTOP_404);
   if (!(await requireAdmin(prisma, req, reply))) return;
@@ -336,6 +358,89 @@ app.post("/api/notifications/read-all", async (req) => {
   if (isDesktopMode || !req.userId) return { ok: true, count: 0 };
   const count = await markAllNotificationsRead(prisma, req.userId);
   return { ok: true, count };
+});
+
+// Internal messaging: one shared thread per member + every admin (support-desk
+// model, not 1:1 DMs). Doesn't exist in desktop mode (no other users there).
+async function resolveMemberId(
+  req: { userId?: string; query?: unknown; body?: unknown },
+  reply: { code: (n: number) => { send: (b: unknown) => unknown } },
+): Promise<{ memberId: string; viewerId: string; role: string } | null> {
+  if (isDesktopMode || !req.userId) {
+    reply.code(404).send({ error: "Non disponible en mode desktop." });
+    return null;
+  }
+  const viewer = await prisma.user.findUnique({ where: { id: req.userId }, select: { role: true } });
+  if (!viewer) {
+    reply.code(401).send({ error: "Non authentifié." });
+    return null;
+  }
+  if (viewer.role === "admin") {
+    const requested = (req.query as { memberId?: string })?.memberId ?? (req.body as { memberId?: string })?.memberId;
+    if (!requested) {
+      reply.code(400).send({ error: "memberId requis pour un admin." });
+      return null;
+    }
+    const target = await prisma.user.findUnique({ where: { id: requested }, select: { role: true } });
+    if (!target || target.role !== "member") {
+      reply.code(400).send({ error: "Membre introuvable." });
+      return null;
+    }
+    return { memberId: requested, viewerId: req.userId, role: "admin" };
+  }
+  return { memberId: req.userId, viewerId: req.userId, role: viewer.role };
+}
+
+app.get("/api/messages/events", async (req, reply) => {
+  if (isDesktopMode || !req.userId) return reply.code(404).send();
+  const user = await prisma.user.findUnique({ where: { id: req.userId }, select: { role: true } });
+  if (!user) return reply.code(401).send();
+  reply.hijack();
+  reply.raw.writeHead(200, {
+    "Content-Type": "text/event-stream",
+    "Cache-Control": "no-cache",
+    Connection: "keep-alive",
+  });
+  reply.raw.write(": connected\n\n");
+  addChatClient(reply, req.userId, user.role);
+  req.raw.on("close", () => removeChatClient(reply));
+});
+
+app.get("/api/messages/conversations", async (req, reply) => {
+  if (isDesktopMode) return reply.code(404).send({ error: "Non disponible en mode desktop." });
+  if (!(await requireAdmin(prisma, req, reply))) return;
+  return listConversationsForAdmin(prisma, req.userId!);
+});
+
+app.get("/api/messages", async (req, reply) => {
+  const ctx = await resolveMemberId(req, reply);
+  if (!ctx) return;
+  return getMessages(prisma, ctx.memberId);
+});
+
+app.post("/api/messages", async (req, reply) => {
+  const ctx = await resolveMemberId(req, reply);
+  if (!ctx) return;
+  const body = req.body as { body?: string };
+  const text = body?.body?.trim();
+  if (!text) return reply.code(400).send({ error: "Message vide." });
+  const message = await sendMessage(prisma, ctx.memberId, ctx.viewerId, text.slice(0, 4000));
+  broadcastChatMessage(ctx.memberId, message);
+  return message;
+});
+
+app.post("/api/messages/read", async (req, reply) => {
+  const ctx = await resolveMemberId(req, reply);
+  if (!ctx) return;
+  await markRead(prisma, ctx.memberId, ctx.viewerId);
+  return { ok: true };
+});
+
+app.get("/api/messages/unread-count", async (req) => {
+  if (isDesktopMode || !req.userId) return { count: 0 };
+  const user = await prisma.user.findUnique({ where: { id: req.userId }, select: { role: true } });
+  if (!user) return { count: 0 };
+  return { count: await getUnreadCount(prisma, req.userId, user.role) };
 });
 
 app.get("/api/config/database", async () => {

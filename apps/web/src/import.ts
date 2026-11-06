@@ -415,3 +415,32 @@ export function parseImportRows(rows: string[][], opts: ParseImportOptions): Imp
 
   return { tasks, dependencies, errors: [] };
 }
+
+
+/**
+ * Re-keys imported tasks so they can be appended to an existing task list:
+ * ids get a unique suffix (import ids are WBS-derived and would collide with a
+ * previous import) and root tasks are ordered after the existing root tasks.
+ */
+export function prepareAppendedImport(
+  existing: Task[],
+  imported: { tasks: Task[]; dependencies: Dependency[] },
+  suffix: string,
+): { tasks: Task[]; dependencies: Dependency[] } {
+  const rid = (id: string) => `${id}-${suffix}`;
+  const rootOffset =
+    existing.filter((t) => t.parentId === null).reduce((m, t) => Math.max(m, t.order), -1) + 1;
+  return {
+    tasks: imported.tasks.map((t) => ({
+      ...t,
+      id: rid(t.id),
+      parentId: t.parentId === null ? null : rid(t.parentId),
+      order: t.parentId === null ? t.order + rootOffset : t.order,
+    })),
+    dependencies: imported.dependencies.map((d) => ({
+      ...d,
+      predecessorId: rid(d.predecessorId),
+      successorId: rid(d.successorId),
+    })),
+  };
+}

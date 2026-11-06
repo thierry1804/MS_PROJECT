@@ -22,6 +22,20 @@ async function unwrap<T>(res: Response, fallback: string): Promise<T> {
   return (await res.json()) as T;
 }
 
+export interface ResolvedUser {
+  id: string;
+  name: string | null;
+  email: string;
+  role: Role;
+}
+
+/** Fuzzy-matches a free-text label (Project.manager, Risk.owner, ...) to an account. Any authenticated user. */
+export async function resolveUserByLabel(label: string): Promise<ResolvedUser | null> {
+  const res = await fetch(apiUrl(`/api/users/resolve?label=${encodeURIComponent(label)}`));
+  if (!res.ok) return null;
+  return (await res.json()) as ResolvedUser | null;
+}
+
 export async function fetchUsers(): Promise<WireUser[]> {
   return unwrap(await fetch(apiUrl("/api/users")), `GET /api/users a échoué`);
 }

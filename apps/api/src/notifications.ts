@@ -1,5 +1,6 @@
 import type { AppPrismaClient } from "./db.js";
 import type { WirePortfolio } from "./types.js";
+import { matchUserByLabel } from "./users.js";
 
 export interface NotificationInput {
   userId: string;
@@ -64,11 +65,6 @@ export async function detectRaidAssignmentsAndNotify(
   try {
     const users = await prisma.user.findMany({ select: { id: true, name: true, email: true } });
     if (users.length === 0) return;
-    const byKey = new Map<string, string>();
-    for (const u of users) {
-      byKey.set(u.email.toLowerCase(), u.id);
-      if (u.name) byKey.set(u.name.toLowerCase(), u.id);
-    }
 
     const projects = accessScope ? payload.projects.filter((p) => accessScope.includes(p.id)) : payload.projects;
 
@@ -80,11 +76,14 @@ export async function detectRaidAssignmentsAndNotify(
     }
 
     for (const item of items) {
-      const newOwnerKey = item.ref.owner.trim().toLowerCase();
-      const userId = newOwnerKey ? byKey.get(newOwnerKey) : undefined;
-      if (!userId) continue;
+      const matched = item.ref.owner.trim() ? matchUserByLabel(users, item.ref.owner) : undefined;
+      if (!matched) continue;
+      const userId = matched.id;
       const prevOwner = previousOwners.get(item.ref.id);
-      if (prevOwner !== undefined && prevOwner.trim().toLowerCase() === newOwnerKey) continue; // unchanged
+      // Unchanged if the *previous* owner text already resolved to this same user —
+      // not a literal string comparison, so renaming the label without changing who
+      // it resolves to (e.g. "René" -> "René RATOLOJANAHARY") doesn't re-notify.
+      if (prevOwner !== undefined && matchUserByLabel(users, prevOwner)?.id === userId) continue;
       const label =
         item.kind === "risks" ? "risque" : item.kind === "actions" ? "action" : "issue";
       await createNotification(prisma, {
