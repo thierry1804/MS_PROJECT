@@ -35,7 +35,7 @@ import {
 } from "./domain";
 import { prepareAppendedImport } from "./import";
 import { applyProgressMode } from "./progress";
-import { createAssignedProject } from "./users-api";
+import { convertDemandOnServer, createAssignedProject, submitDemandOnServer } from "./users-api";
 import {
   AccessRevokedError,
   fetchPortfolio,
@@ -155,6 +155,8 @@ interface AppState {
   deleteProject: (projectId: string) => void;
   /** Add a new demand to the intake pipeline. */
   addDemand: (demand: Demand) => void;
+  /** Web members: server-side submission; resolves to the new demand id. */
+  addDemandAsMember: (demand: Demand) => Promise<string>;
   updateDemand: (id: string, patch: Partial<Demand>) => void;
   /** Update application branding and fiscal year settings. */
   updateAppSettings: (patch: { appName?: string; name?: string; fiscalYear?: number }) => void;
@@ -164,6 +166,8 @@ interface AppState {
   moveDemand: (id: string, stage: DemandStage, gate?: { approver: string; comment?: string; criteria: string[] }) => void;
   /** Convert an approved demand into an active project; returns the new project id. */
   convertDemand: (id: string) => string | null;
+  /** Web members: server-side conversion; resolves to the new project id. */
+  convertDemandAsMember: (id: string) => Promise<string>;
   /** Log a governance ritual (comité, revue) for the participation KPI. */
   addGovernanceEvent: (event: GovernanceEvent) => void;
   /** Log an internal-satisfaction survey response for the NPS KPI. */
@@ -680,17 +684,15 @@ export const useStore = create<AppState>()((set, get) => ({
   },
 
   createProjectFor: async (draft, assigneeId) => {
-    // Flush a pending autosave first so the refetch below doesn't drop local edits.
-    if (saveTimer) {
-      clearTimeout(saveTimer);
-      saveTimer = null;
-      await persistNow(get().portfolio);
-    }
-    if (saveFailed) throw new Error("Des modifications ne sont pas enregistrées : réessayez la synchronisation.");
-    const { id } = await createAssignedProject(draft, assigneeId);
-    const remote = await fetchPortfolio();
-    if (remote) applyRemotePortfolio(remote);
+    const id = await createOnServer(() => createAssignedProject(draft, assigneeId));
     void logAudit({ entityType: "project", entityId: id, action: "create", summary: `Projet créé : ${draft.name} (${draft.code})` });
+    return id;
+  },
+
+  convertDemandAsMember: async (demandId) => {
+    const title = get().portfolio.demands?.find((d) => d.id === demandId)?.title ?? demandId;
+    const id = await createOnServer(() => convertDemandOnServer(demandId));
+    void logAudit({ entityType: "demand", entityId: demandId, action: "convert", summary: `Demande « ${title} » convertie en projet` });
     return id;
   },
 
@@ -710,6 +712,12 @@ export const useStore = create<AppState>()((set, get) => ({
     if (project) {
       void logAudit({ entityType: "project", entityId: projectId, action: "delete", summary: `Projet supprimé : ${project.name} (${project.code})` });
     }
+  },
+
+  addDemandAsMember: async (demand) => {
+    const id = await createOnServer(() => submitDemandOnServer(demand));
+    void logAudit({ entityType: "demand", entityId: id, action: "create", summary: `Demande créée : ${demand.title}` });
+    return id;
   },
 
   addDemand: (demand) =>
@@ -1239,6 +1247,21 @@ async function refreshIfStale(): Promise<void> {
   } catch {
     // retried on the next event or save
   }
+}
+
+/** Runs a server-side creation without losing local edits, then loads its result. */
+async function createOnServer(create: () => Promise<{ id: string }>): Promise<string> {
+  // Flush a pending autosave first so the refetch below doesn't drop local edits.
+  if (saveTimer) {
+    clearTimeout(saveTimer);
+    saveTimer = null;
+    await persistNow(useStore.getState().portfolio);
+  }
+  if (saveFailed) throw new Error("Des modifications ne sont pas enregistrées : réessayez la synchronisation.");
+  const { id } = await create();
+  const remote = await fetchPortfolio();
+  if (remote) applyRemotePortfolio(remote);
+  return id;
 }
 
 async function refreshCloudSyncStatus() {

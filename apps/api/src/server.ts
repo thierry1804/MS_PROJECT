@@ -36,7 +36,7 @@ import {
 import { getAccessScope, getClientIp, requireAdmin } from "./access.js";
 import { createUser, deleteUser, listUsers, resolveUserByLabel, updateUser, UserError } from "./users.js";
 import { listAccessForUser, setAccessForUser } from "./project-access.js";
-import { createAssignedProject, listAssignableUsers, ProjectError, type NewProjectInput } from "./projects.js";
+import { convertDemandToProject, createAssignedProject, listAssignableUsers, ProjectError, submitDemand, type NewDemandInput, type NewProjectInput } from "./projects.js";
 import {
   detectRaidAssignmentsAndNotify,
   listNotifications,
@@ -112,7 +112,7 @@ if (isDesktopMode) {
 if (!isDesktopMode) {
   app.addHook("onRequest", async (req, reply) => {
     if (!req.url.startsWith("/api/")) return;
-    const pathname = req.url.split("?")[0];
+    const pathname = req.url.split("?")[0]!;
     if (PUBLIC_API_PATHS.has(pathname)) return;
     const cookies = parseCookies(req.headers.cookie);
     const userId = verifySessionToken(cookies[SESSION_COOKIE_NAME]);
@@ -304,6 +304,40 @@ app.post("/api/projects", async (req, reply) => {
     if (e instanceof ProjectError) return reply.code(400).send({ error: e.message });
     req.log.error(e);
     return reply.code(500).send({ error: "Création impossible." });
+  }
+});
+
+app.post("/api/demands", async (req, reply) => {
+  if (isDesktopMode) return reply.code(404).send(DESKTOP_404);
+  if (!req.userId) return reply.code(401).send({ error: "Non authentifié." });
+  try {
+    const scope = await getAccessScope(prisma, req.userId);
+    const today = new Date().toISOString().slice(0, 10);
+    const { id, meta } = await submitDemand(prisma, (req.body ?? {}) as NewDemandInput, scope, today);
+    void afterLocalSave();
+    broadcastPortfolioChanged(meta);
+    return { id };
+  } catch (e) {
+    if (e instanceof ProjectError) return reply.code(400).send({ error: e.message });
+    req.log.error(e);
+    return reply.code(500).send({ error: "Création impossible." });
+  }
+});
+
+app.post("/api/demands/:id/convert", async (req, reply) => {
+  if (isDesktopMode) return reply.code(404).send(DESKTOP_404);
+  if (!req.userId) return reply.code(401).send({ error: "Non authentifié." });
+  const { id: demandId } = req.params as { id: string };
+  try {
+    const today = new Date().toISOString().slice(0, 10);
+    const { id, meta } = await convertDemandToProject(prisma, req.userId, demandId, today);
+    void afterLocalSave();
+    broadcastPortfolioChanged(meta);
+    return { id };
+  } catch (e) {
+    if (e instanceof ProjectError) return reply.code(400).send({ error: e.message });
+    req.log.error(e);
+    return reply.code(500).send({ error: "Conversion impossible." });
   }
 });
 

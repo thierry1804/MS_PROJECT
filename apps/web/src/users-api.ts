@@ -1,6 +1,6 @@
 import { apiUrl } from "./api-url";
 import type { Role } from "./auth";
-import type { ProjectDraft } from "./domain";
+import type { Demand, ProjectDraft } from "./domain";
 
 export interface WireUser {
   id: string;
@@ -105,6 +105,26 @@ export async function createAssignedProject(draft: ProjectDraft, assigneeId: str
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ ...draft, assigneeId }),
+    }),
+    "Création impossible.",
+  );
+}
+
+/** Converts an approved demand into a project owned by the caller. */
+export async function convertDemandOnServer(demandId: string): Promise<{ id: string }> {
+  return unwrap(
+    await fetch(apiUrl(`/api/demands/${encodeURIComponent(demandId)}/convert`), { method: "POST" }),
+    "Conversion impossible.",
+  );
+}
+
+/** Submits a new demand. The server assigns its id, stage and creation date. */
+export async function submitDemandOnServer(demand: Demand): Promise<{ id: string }> {
+  return unwrap(
+    await fetch(apiUrl("/api/demands"), {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(demand),
     }),
     "Création impossible.",
   );

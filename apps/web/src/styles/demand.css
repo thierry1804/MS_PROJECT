@@ -292,3 +292,9 @@
   text-align: center;
   padding: 16px 0;
 }
+
+.dm-error {
+  margin: 12px 0 0;
+  font-size: var(--fs-sm);
+  color: var(--critical);
+}

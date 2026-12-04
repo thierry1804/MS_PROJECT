@@ -63,7 +63,7 @@ export function verifySessionToken(token: string | undefined | null): string | n
   if (!token) return null;
   const parts = token.split(".");
   if (parts.length !== 3) return null;
-  const [userId, expiresStr, sig] = parts;
+  const [userId, expiresStr, sig] = parts as [string, string, string];
   const payload = `${userId}.${expiresStr}`;
   const expected = sign(payload);
   const a = Buffer.from(expected);

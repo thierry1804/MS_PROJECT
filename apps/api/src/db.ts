@@ -23,7 +23,7 @@ let cloudClient: PgPrismaClient | null = null;
 /** Active database for all /api/* routes. SQLite in desktop mode, Postgres otherwise. */
 export const prisma = new Proxy({} as AppPrismaClient, {
   get(_target, prop) {
-    const value = localClient[prop as keyof AppPrismaClient];
+    const value = (localClient as AppPrismaClient)[prop as keyof AppPrismaClient];
     return typeof value === "function" ? (value as (...args: unknown[]) => unknown).bind(localClient) : value;
   },
 });

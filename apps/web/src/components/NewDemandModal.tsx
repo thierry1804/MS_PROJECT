@@ -11,7 +11,8 @@ interface ProjectOption {
 interface Props {
   projects: ProjectOption[];
   onClose: () => void;
-  onCreate: (demand: Demand) => void;
+  /** Rejects on failure; the form then stays open. */
+  onCreate: (demand: Demand) => Promise<void> | void;
 }
 
 function uid() {
@@ -29,6 +30,8 @@ export function NewDemandModal({ projects, onClose, onCreate }: Props) {
   const [dependsOnProjectId, setDependsOnProjectId] = useState("");
   const [value, setValue] = useState(3);
   const [effort, setEffort] = useState(3);
+  const [error, setError] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
@@ -39,9 +42,9 @@ export function NewDemandModal({ projects, onClose, onCreate }: Props) {
   const valid = title.trim().length > 0;
   const priority = value * (6 - effort);
 
-  function submit() {
-    if (!valid) return;
-    onCreate({
+  async function submit() {
+    if (!valid || saving) return;
+    const demand: Demand = {
       id: uid(),
       title: title.trim(),
       sponsor: sponsor.trim() || "—",
@@ -55,7 +58,15 @@ export function NewDemandModal({ projects, onClose, onCreate }: Props) {
       ...(desiredDate ? { desiredDate } : {}),
       ...(strategicAxis.trim() ? { strategicAxis: strategicAxis.trim() } : {}),
       ...(dependsOnProjectId ? { dependsOnProjectId } : {}),
-    });
+    };
+    setError(null);
+    setSaving(true);
+    try {
+      await onCreate(demand);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Création impossible.");
+      setSaving(false);
+    }
   }
 
   return (
@@ -184,12 +195,14 @@ export function NewDemandModal({ projects, onClose, onCreate }: Props) {
         </div>
 
         <footer className="modal-foot">
-          <span className="modal-hint">La demande entre en colonne Idées.</span>
+          <span className="modal-hint" role={error ? "alert" : undefined}>
+            {error ?? "La demande entre en colonne Idées."}
+          </span>
           <div className="modal-actions">
             <button className="modal-btn ghost" onClick={onClose}>
               Annuler
             </button>
-            <button className="modal-btn primary" onClick={submit} disabled={!valid}>
+            <button className="modal-btn primary" onClick={submit} disabled={!valid || saving}>
               Ajouter la demande
             </button>
           </div>

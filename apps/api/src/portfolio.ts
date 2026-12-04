@@ -10,7 +10,7 @@ import type {
   WireSurveyResponse,
 } from "./types.js";
 
-import { unseenProjectIds } from "./projects.js";
+import { unseenDemandIds, unseenProjectIds } from "./projects.js";
 
 const PORTFOLIO_ID = "default";
 
@@ -377,11 +377,22 @@ export async function replacePortfolio(
     return { revision: nextRevision, updatedAt: nextUpdatedAt };
   }
 
+  const keepDemands =
+    opts.revision === undefined
+      ? unseenDemandIds(payload.revision, payload.demands.map((d) => d.id))
+      : [];
+
+  // A stale save must not mark a demand behind a preserved project as unconverted.
+  const converted = keep.length
+    ? await prisma.project.findMany({ where: { id: { in: keep } }, select: { id: true, sourceDemandId: true } })
+    : [];
+  const projectByDemand = new Map(converted.map((p) => [p.sourceDemandId, p.id]));
+
   await prisma.$transaction(
     async (tx) => {
     await tx.project.deleteMany({ where: { portfolioId: PORTFOLIO_ID, id: { notIn: keep } } });
     await tx.resource.deleteMany({ where: { portfolioId: PORTFOLIO_ID } });
-    await tx.demand.deleteMany({ where: { portfolioId: PORTFOLIO_ID } });
+    await tx.demand.deleteMany({ where: { portfolioId: PORTFOLIO_ID, id: { notIn: keepDemands } } });
     await tx.customFieldDef.deleteMany({ where: { portfolioId: PORTFOLIO_ID } });
 
     await tx.portfolio.upsert({
@@ -440,7 +451,7 @@ export async function replacePortfolio(
           effort: d.effort,
           stage: d.stage,
           createdAt: d.createdAt,
-          convertedProjectId: d.convertedProjectId ?? null,
+          convertedProjectId: d.convertedProjectId ?? projectByDemand.get(d.id) ?? null,
           gateHistory: (d.gateHistory as Prisma.InputJsonValue[] | undefined) ?? undefined,
           budgetSponsor: d.budgetSponsor ?? null,
           desiredDate: d.desiredDate ?? null,

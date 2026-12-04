@@ -12,9 +12,9 @@ import {
 } from "../copilot/session";
 import { detectIntentFromMessage, extractSlotsFromText, inferFromPortfolio } from "../copilot/slot-filler";
 import { callCopilotChat, mergeLlmIntoSession } from "../copilot/llm-bridge";
-import { executeAction, executeCreateProjectForAccount, getMissingSlots } from "../copilot/registry";
+import { executeAction, executeConvertDemandAsMember, executeCreateProjectForAccount, executeDemandActionAsMember, getMissingSlots } from "../copilot/registry";
 import { isDesktopShell } from "../api-url";
-import { getCurrentUser } from "../auth";
+import { getCurrentUser, isWebMember } from "../auth";
 import { buildQuestionsForIntent } from "../copilot/question-policy";
 import { applyMemoryMutator, getCachedMemory, loadCopilotMemory, recordSuccessfulExecution } from "../copilot/memory-client";
 import { recordCancellation, recordQuestionAnswered } from "../copilot/signals";
@@ -133,15 +133,25 @@ export function CopilotPanel({ onClose }: Props) {
     if (missing.length > 0) return;
 
     const me = getCurrentUser().id;
+    const web = Boolean(me) && !isDesktopShell();
+    const { intent, slots } = session;
+    let serverCall: (() => ReturnType<typeof executeCreateProjectForAccount>) | null = null;
+    if (web && intent === "createProject") {
+      serverCall = () => executeCreateProjectForAccount(getStore().createProjectFor, me!, slots);
+    } else if (intent === "convertDemand" && isWebMember()) {
+      serverCall = () => executeConvertDemandAsMember(getStore().convertDemandAsMember, slots);
+    } else if ((intent === "addDemand" || intent === "moveDemand" || intent === "deleteDemand") && isWebMember()) {
+      serverCall = () => executeDemandActionAsMember(getStore().addDemandAsMember, intent, slots);
+    }
     let result;
-    if (session.intent === "createProject" && me && !isDesktopShell()) {
+    if (serverCall) {
       // Leave the preview while waiting, so it can't be confirmed twice.
       setSession({ ...session, phase: "gathering", preview: undefined });
       setLoading(true);
-      result = await executeCreateProjectForAccount(getStore().createProjectFor, me, session.slots);
+      result = await serverCall();
       setLoading(false);
     } else {
-      result = executeAction(() => getStore(), session.intent, session.slots, { source: "copilot" });
+      result = executeAction(() => getStore(), intent, slots, { source: "copilot" });
     }
     let s = markExecuted(session);
 

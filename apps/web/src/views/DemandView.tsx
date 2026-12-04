@@ -14,6 +14,7 @@ import {
   type DemandStage,
 } from "../domain";
 import { useStore } from "../store";
+import { isWebMember } from "../auth";
 import "../styles/demand.css";
 
 interface GateTarget {
@@ -37,10 +38,30 @@ function prioClass(p: number): string {
 export function DemandView() {
   const portfolio = useStore((s) => s.portfolio);
   const addDemand = useStore((s) => s.addDemand);
+  const addDemandAsMember = useStore((s) => s.addDemandAsMember);
+  // Members may submit and convert demands; stage changes and deletion are admin-only.
+  const asMember = isWebMember();
   const moveDemand = useStore((s) => s.moveDemand);
   const convertDemand = useStore((s) => s.convertDemand);
+  const convertDemandAsMember = useStore((s) => s.convertDemandAsMember);
+  const [convertError, setConvertError] = useState<string | null>(null);
+  const [converting, setConverting] = useState(false);
   const deleteDemand = useStore((s) => s.deleteDemand);
   const navigate = useNavigate();
+
+  async function onConvertDemand(demandId: string) {
+    if (converting) return;
+    setConvertError(null);
+    setConverting(true);
+    try {
+      const id = asMember ? await convertDemandAsMember(demandId) : convertDemand(demandId);
+      if (id) navigate(`/projets/${id}`);
+    } catch (e) {
+      setConvertError(e instanceof Error ? e.message : "Conversion impossible.");
+    } finally {
+      setConverting(false);
+    }
+  }
 
   const demands = portfolio.demands ?? [];
   const projects = portfolio.projects;
@@ -59,7 +80,7 @@ export function DemandView() {
 
   function requestStage(demandId: string, target: DemandStage) {
     const demand = demands.find((d) => d.id === demandId);
-    if (!demand || demand.stage === target) return;
+    if (asMember || !demand || demand.stage === target) return;
     if (GATE_CRITERIA[target]) {
       setGateTarget({ demandId, stage: target });
     } else {
@@ -101,8 +122,9 @@ export function DemandView() {
         <NewDemandModal
           projects={projects.map((p) => ({ id: p.id, code: p.code, name: p.name }))}
           onClose={() => setShowForm(false)}
-          onCreate={(d) => {
-            addDemand(d);
+          onCreate={async (d) => {
+            if (asMember) await addDemandAsMember(d);
+            else addDemand(d);
             setShowForm(false);
           }}
         />
@@ -140,13 +162,10 @@ export function DemandView() {
                       setDragDemandId(null);
                       setDropStage(null);
                     }}
-                    onMove={(s) => requestStage(d.id, s)}
-                    onConvert={() => {
-                      const id = convertDemand(d.id);
-                      if (id) navigate(`/projets/${id}`);
-                    }}
+                    onMove={asMember ? undefined : (s) => requestStage(d.id, s)}
+                    onConvert={() => void onConvertDemand(d.id)}
                     onOpen={d.convertedProjectId ? () => navigate(`/projets/${d.convertedProjectId}`) : undefined}
-                    onDelete={d.stage === "rejetee" ? () => setDeleteTarget(d) : undefined}
+                    onDelete={!asMember && d.stage === "rejetee" ? () => setDeleteTarget(d) : undefined}
                   />
                 ))}
                 {items.length === 0 && <p className="dm-empty">—</p>}
@@ -155,6 +174,12 @@ export function DemandView() {
           );
         })}
       </div>
+
+      {convertError && (
+        <p className="dm-error" role="alert">
+          {convertError}
+        </p>
+      )}
 
       {gateTarget && (
         <GateDialog
@@ -201,7 +226,8 @@ function DemandCard({
   dragging: boolean;
   onDragStart: (id: string) => void;
   onDragEnd: () => void;
-  onMove: (stage: DemandStage) => void;
+  /** Absent when the user may not change stages. */
+  onMove?: (stage: DemandStage) => void;
   onConvert: () => void;
   onOpen?: () => void;
   onDelete?: () => void;
@@ -217,7 +243,7 @@ function DemandCard({
   return (
     <div
       className={`dm-card${dragging ? " dm-card-dragging" : ""}`}
-      draggable
+      draggable={Boolean(onMove)}
       onDragStart={(e) => {
         e.dataTransfer.setData(DND_MIME, demand.id);
         e.dataTransfer.effectAllowed = "move";
@@ -258,32 +284,34 @@ function DemandCard({
         </div>
       )}
       <div className="dm-actions">
-        <label className="dm-stage-move">
-          <span className="dm-stage-label">État</span>
-          <select
-            key={stageSelectKey}
-            className="dm-stage-select"
-            defaultValue=""
-            aria-label={`Déplacer « ${demand.title} » vers un autre état`}
-            onChange={(e) => {
-              const target = e.target.value as DemandStage;
-              if (!target) return;
-              onMove(target);
-              setStageSelectKey((k) => k + 1);
-            }}
-            onMouseDown={(e) => e.stopPropagation()}
-            onPointerDown={(e) => e.stopPropagation()}
-          >
-            <option value="" disabled>
-              Déplacer vers…
-            </option>
-            {otherStages.map((stage) => (
-              <option key={stage} value={stage}>
-                {DEMAND_STAGE_LABELS[stage]}
+        {onMove && (
+          <label className="dm-stage-move">
+            <span className="dm-stage-label">État</span>
+            <select
+              key={stageSelectKey}
+              className="dm-stage-select"
+              defaultValue=""
+              aria-label={`Déplacer « ${demand.title} » vers un autre état`}
+              onChange={(e) => {
+                const target = e.target.value as DemandStage;
+                if (!target) return;
+                onMove(target);
+                setStageSelectKey((k) => k + 1);
+              }}
+              onMouseDown={(e) => e.stopPropagation()}
+              onPointerDown={(e) => e.stopPropagation()}
+            >
+              <option value="" disabled>
+                Déplacer vers…
               </option>
-            ))}
-          </select>
-        </label>
+              {otherStages.map((stage) => (
+                <option key={stage} value={stage}>
+                  {DEMAND_STAGE_LABELS[stage]}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
         {demand.stage === "approuvee" &&
           (demand.convertedProjectId ? (
             <button className="dm-btn open" onClick={onOpen} onMouseDown={(e) => e.stopPropagation()}>

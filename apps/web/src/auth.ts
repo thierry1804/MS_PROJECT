@@ -1,4 +1,4 @@
-import { apiUrl } from "./api-url";
+import { apiUrl, isDesktopShell } from "./api-url";
 
 export type Role = "admin" | "member";
 
@@ -55,4 +55,9 @@ export async function sendHeartbeat(path: string): Promise<void> {
   } catch {
     // ignore — presence tracking is not allowed to break the app
   }
+}
+
+/** Web member: portfolio saves only cover granted projects, so some actions go through the server. */
+export function isWebMember(): boolean {
+  return !isDesktopShell() && getCurrentUser().role === "member";
 }

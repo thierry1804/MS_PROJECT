@@ -1,6 +1,6 @@
 import { setAuditActor, resetAuditActor } from "../sync";
 import { fetchAssignableUsers } from "../users-api";
-import type { ProjectDraft } from "../domain";
+import type { Demand, ProjectDraft } from "../domain";
 import { executeQuery } from "./actions/query";
 import {
   executeAddTask,
@@ -17,6 +17,7 @@ import {
   executeAddDemand,
   executeConvertDemand,
   executeDeleteDemand,
+  mapSlotsToDemand,
   executeMoveDemand,
 } from "./actions/pipeline";
 import {
@@ -202,6 +203,50 @@ export async function executeCreateProjectForAccount(
     const assignee = resolveAssignee(await fetchAssignableUsers(), me, slots.manager);
     const id = await createProjectFor(mapSlotsToProjectDraft(slots), assignee.id);
     return { type: "mutation", entityId: id, message: `Projet créé et affecté à ${assignee.label}.` };
+  } catch (e) {
+    return { type: "error", message: e instanceof Error ? e.message : "Erreur d'exécution." };
+  } finally {
+    resetAuditActor();
+  }
+}
+
+/** Web members convert through the server (see convertDemandAsMember). */
+export async function executeConvertDemandAsMember(
+  convert: (demandId: string) => Promise<string>,
+  slots: Record<string, unknown>,
+): Promise<ExecuteResult> {
+  const missing = getMissingSlots("convertDemand", slots);
+  if (missing.length > 0) {
+    return { type: "error", message: `Informations manquantes : ${missing.map((m) => m.label).join(", ")}` };
+  }
+  setAuditActor("copilot");
+  try {
+    const id = await convert(String(slots.demandId));
+    return { type: "mutation", entityId: id, message: "Projet créé depuis la demande." };
+  } catch (e) {
+    return { type: "error", message: e instanceof Error ? e.message : "Erreur d'exécution." };
+  } finally {
+    resetAuditActor();
+  }
+}
+
+/** Web members: submission goes through the server; other demand changes are admin-only. */
+export async function executeDemandActionAsMember(
+  submit: (demand: Demand) => Promise<string>,
+  intent: "addDemand" | "moveDemand" | "deleteDemand",
+  slots: Record<string, unknown>,
+): Promise<ExecuteResult> {
+  if (intent !== "addDemand") {
+    return { type: "error", message: "Seul un administrateur peut faire avancer ou supprimer une demande." };
+  }
+  const missing = getMissingSlots(intent, slots);
+  if (missing.length > 0) {
+    return { type: "error", message: `Informations manquantes : ${missing.map((m) => m.label).join(", ")}` };
+  }
+  setAuditActor("copilot");
+  try {
+    const id = await submit(mapSlotsToDemand(slots));
+    return { type: "mutation", entityId: id, message: "Demande créée." };
   } catch (e) {
     return { type: "error", message: e instanceof Error ? e.message : "Erreur d'exécution." };
   } finally {
