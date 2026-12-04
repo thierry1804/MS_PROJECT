@@ -12,7 +12,9 @@ import {
 } from "../copilot/session";
 import { detectIntentFromMessage, extractSlotsFromText, inferFromPortfolio } from "../copilot/slot-filler";
 import { callCopilotChat, mergeLlmIntoSession } from "../copilot/llm-bridge";
-import { executeAction, getMissingSlots } from "../copilot/registry";
+import { executeAction, executeCreateProjectForAccount, getMissingSlots } from "../copilot/registry";
+import { isDesktopShell } from "../api-url";
+import { getCurrentUser } from "../auth";
 import { buildQuestionsForIntent } from "../copilot/question-policy";
 import { applyMemoryMutator, getCachedMemory, loadCopilotMemory, recordSuccessfulExecution } from "../copilot/memory-client";
 import { recordCancellation, recordQuestionAnswered } from "../copilot/signals";
@@ -125,12 +127,22 @@ export function CopilotPanel({ onClose }: Props) {
     setSession(s);
   }
 
-  function handleConfirm() {
+  async function handleConfirm() {
     if (!session.intent || !session.preview) return;
     const missing = getMissingSlots(session.intent, session.slots);
     if (missing.length > 0) return;
 
-    const result = executeAction(() => getStore(), session.intent, session.slots, { source: "copilot" });
+    const me = getCurrentUser().id;
+    let result;
+    if (session.intent === "createProject" && me && !isDesktopShell()) {
+      // Leave the preview while waiting, so it can't be confirmed twice.
+      setSession({ ...session, phase: "gathering", preview: undefined });
+      setLoading(true);
+      result = await executeCreateProjectForAccount(getStore().createProjectFor, me, session.slots);
+      setLoading(false);
+    } else {
+      result = executeAction(() => getStore(), session.intent, session.slots, { source: "copilot" });
+    }
     let s = markExecuted(session);
 
     if (result.type === "query") {
@@ -187,7 +199,7 @@ export function CopilotPanel({ onClose }: Props) {
               </div>
             ))}
             <div className="copilot-preview-actions">
-              <button type="button" className="copilot-btn primary" onClick={handleConfirm}>
+              <button type="button" className="copilot-btn primary" onClick={() => void handleConfirm()}>
                 Confirmer
               </button>
               <button type="button" className="copilot-btn ghost" onClick={handleCancel}>

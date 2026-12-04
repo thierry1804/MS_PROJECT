@@ -21,6 +21,26 @@ export function executeCreateProject(store: CopilotStore, slots: Record<string, 
   return store.createProject(draft);
 }
 
+/** The account the copilot's "manager" slot designates; the caller when none is named. */
+export function resolveAssignee(
+  users: { id: string; label: string }[],
+  me: string,
+  manager: unknown,
+): { id: string; label: string } {
+  const words = (s: string) => s.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  const wanted = words(String(manager ?? ""));
+  const self = users.find((u) => u.id === me);
+  if (self && (wanted.length === 0 || /^moi([- ]m[eê]me)?$/.test(wanted.join(" ")))) return self;
+  const matches = users.filter((u) => {
+    const [short, long] = [wanted, words(u.label)].sort((a, b) => a.length - b.length);
+    return short!.length > 0 && short!.every((w) => long!.includes(w));
+  });
+  if (matches.length === 1) return matches[0]!;
+  throw new Error(
+    `Impossible d'affecter le projet à « ${String(manager ?? "")} ». Utilisateurs possibles : ${users.map((u) => u.label).join(", ")}.`,
+  );
+}
+
 export function executeUpdateProject(store: CopilotStore, slots: Record<string, unknown>): void {
   const projectId = String(slots.projectId);
   const patch: Record<string, unknown> = {};

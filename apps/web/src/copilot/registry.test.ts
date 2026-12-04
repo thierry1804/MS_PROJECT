@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import { resolveAssignee } from "./actions/project";
 import { getMissingSlots, executeAction } from "./registry";
 import { buildPreview } from "./preview";
 import { deriveProjectCode } from "./uid";
@@ -33,5 +34,18 @@ describe("copilot registry", () => {
     );
     expect(createProject).toHaveBeenCalledOnce();
     expect(result.type).toBe("mutation");
+  });
+});
+
+describe("resolveAssignee", () => {
+  const users = [
+    { id: "1", label: "Alice Martin" },
+    { id: "2", label: "Bob" },
+  ];
+  it("defaults to the caller, matches a name, rejects unknown ones", () => {
+    expect(resolveAssignee(users, "1", undefined).id).toBe("1");
+    expect(resolveAssignee(users, "1", "moi-même").id).toBe("1");
+    expect(resolveAssignee(users, "1", "Bob Durand").id).toBe("2");
+    expect(() => resolveAssignee(users, "1", "Zoé")).toThrow(/Utilisateurs possibles/);
   });
 });

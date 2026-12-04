@@ -683,8 +683,10 @@ export const useStore = create<AppState>()((set, get) => ({
     // Flush a pending autosave first so the refetch below doesn't drop local edits.
     if (saveTimer) {
       clearTimeout(saveTimer);
+      saveTimer = null;
       await persistNow(get().portfolio);
     }
+    if (saveFailed) throw new Error("Des modifications ne sont pas enregistrées : réessayez la synchronisation.");
     const { id } = await createAssignedProject(draft, assigneeId);
     const remote = await fetchPortfolio();
     if (remote) applyRemotePortfolio(remote);
@@ -1159,6 +1161,13 @@ export const useStore = create<AppState>()((set, get) => ({
 
 let hydrated = false;
 let saveTimer: ReturnType<typeof setTimeout> | null = null;
+let savesInFlight = 0;
+/** The last save failed: local edits exist only in memory. */
+let saveFailed = false;
+/** True while writing server-originated state, which must be neither saved back nor undoable. */
+let applyingRemote = false;
+/** Highest revision known to exist on the server. */
+let latestRevision = 0;
 
 /**
  * Session-only undo/redo (lost on reload, by design — this is a "ctrl+z" safety
@@ -1178,11 +1187,15 @@ let applyingHistory = false;
 
 async function persistNow(portfolio: Portfolio) {
   useStore.setState({ syncStatus: "saving" });
+  savesInFlight++;
   try {
-    await savePortfolio(portfolio);
+    const revision = await savePortfolio(portfolio);
+    saveFailed = false;
+    if (revision !== undefined) adoptSavedRevision(revision);
     await refreshCloudSyncStatus();
     useStore.setState({ syncStatus: "saved" });
   } catch (err) {
+    saveFailed = true;
     if (err instanceof AccessRevokedError) {
       // Retrying would just 403 again — the stale project never leaves local state on
       // its own. Reload to re-fetch a correctly-scoped portfolio from the server,
@@ -1192,6 +1205,39 @@ async function persistNow(portfolio: Portfolio) {
       return;
     }
     useStore.setState({ syncStatus: "error" });
+  } finally {
+    savesInFlight--;
+  }
+  void refreshIfStale();
+}
+
+/**
+ * Takes over the revision of our own save so its echo is ignored. A gap means
+ * someone else wrote in between: keep the old revision so we refetch.
+ */
+function adoptSavedRevision(revision: number): void {
+  latestRevision = Math.max(latestRevision, revision);
+  if (revision !== (useStore.getState().portfolio.revision ?? 0) + 1) return;
+  applyingRemote = true;
+  useStore.setState((s) => ({ portfolio: { ...s.portfolio, revision } }));
+  applyingRemote = false;
+}
+
+/** True when replacing local state could lose an edit. */
+function hasUnsavedEdits(): boolean {
+  return saveTimer !== null || savesInFlight > 0 || saveFailed;
+}
+
+async function refreshIfStale(): Promise<void> {
+  if (isDesktopShell() || !hydrated || hasUnsavedEdits()) return;
+  const before = useStore.getState().portfolio;
+  if ((before.revision ?? 0) >= latestRevision) return;
+  try {
+    const remote = await fetchPortfolio();
+    // An edit made during the fetch wins; its save will trigger another check.
+    if (remote && !hasUnsavedEdits() && useStore.getState().portfolio === before) applyRemotePortfolio(remote);
+  } catch {
+    // retried on the next event or save
   }
 }
 
@@ -1213,11 +1259,14 @@ async function refreshCloudSyncStatus() {
 
 function scheduleSave(portfolio: Portfolio) {
   if (saveTimer) clearTimeout(saveTimer);
-  saveTimer = setTimeout(() => persistNow(portfolio), 800);
+  saveTimer = setTimeout(() => {
+    saveTimer = null;
+    void persistNow(portfolio);
+  }, 800);
 }
 
 useStore.subscribe((state, prev) => {
-  if (!hydrated || state.portfolio === prev.portfolio) return;
+  if (!hydrated || applyingRemote || state.portfolio === prev.portfolio) return;
   if (!applyingHistory) {
     undoStack.push(prev.portfolio);
     if (undoStack.length > UNDO_LIMIT) undoStack.shift();
@@ -1232,7 +1281,12 @@ function applyRemotePortfolio(remote: Portfolio): void {
   const projects = remote.projects.map(maybePromoteToEnCours);
   const changed = projects.some((p, i) => p !== remote.projects[i]);
   const portfolio = changed ? { ...remote, projects } : remote;
-  useStore.setState({ portfolio, syncStatus: "saved" });
+  // Older undo snapshots would revert other people's changes.
+  undoStack = [];
+  redoStack = [];
+  applyingRemote = true;
+  useStore.setState({ portfolio, syncStatus: "saved", canUndo: false, canRedo: false });
+  applyingRemote = false;
   if (changed) scheduleSave(portfolio);
 }
 
@@ -1255,19 +1309,13 @@ function applyRemotePortfolio(remote: Portfolio): void {
 
 /**
  * Real-time: when another session persists a change, refetch — but only when
- * it's safe to replace local state outright. Skipped while a save is pending
- * or in flight (an active edit must never be clobbered by someone else's
- * push), and ignored if we're already at that revision (e.g. our own save
- * echoing back, or a duplicate ping).
+ * it's safe to replace local state outright (see refreshIfStale). An event
+ * received while busy is remembered and re-checked after the next save.
  */
 if (!isDesktopShell()) {
   subscribePortfolioEvents((revision) => {
-    const { portfolio, syncStatus } = useStore.getState();
-    if (!hydrated || saveTimer || syncStatus === "saving") return;
-    if ((portfolio.revision ?? 0) >= revision) return;
-    void fetchPortfolio().then((remote) => {
-      if (remote) applyRemotePortfolio(remote);
-    });
+    latestRevision = Math.max(latestRevision, revision);
+    void refreshIfStale();
   });
 }
 

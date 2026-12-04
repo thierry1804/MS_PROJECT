@@ -1,4 +1,6 @@
 import { setAuditActor, resetAuditActor } from "../sync";
+import { fetchAssignableUsers } from "../users-api";
+import type { ProjectDraft } from "../domain";
 import { executeQuery } from "./actions/query";
 import {
   executeAddTask,
@@ -19,6 +21,8 @@ import {
 } from "./actions/pipeline";
 import {
   executeCreateProject,
+  mapSlotsToProjectDraft,
+  resolveAssignee,
   executeDeleteProject,
   executeUpdateProject,
 } from "./actions/project";
@@ -177,6 +181,31 @@ export function executeAction(
     return { type: "error", message: e instanceof Error ? e.message : "Erreur d'exécution." };
   } finally {
     if (fromCopilot) resetAuditActor();
+  }
+}
+
+/**
+ * Web-mode project creation: goes through the server so the project gets an
+ * assignee and members aren't rejected by the portfolio save.
+ */
+export async function executeCreateProjectForAccount(
+  createProjectFor: (draft: ProjectDraft, assigneeId: string) => Promise<string>,
+  me: string,
+  slots: Record<string, unknown>,
+): Promise<ExecuteResult> {
+  const missing = getMissingSlots("createProject", slots);
+  if (missing.length > 0) {
+    return { type: "error", message: `Informations manquantes : ${missing.map((m) => m.label).join(", ")}` };
+  }
+  setAuditActor("copilot");
+  try {
+    const assignee = resolveAssignee(await fetchAssignableUsers(), me, slots.manager);
+    const id = await createProjectFor(mapSlotsToProjectDraft(slots), assignee.id);
+    return { type: "mutation", entityId: id, message: `Projet créé et affecté à ${assignee.label}.` };
+  } catch (e) {
+    return { type: "error", message: e instanceof Error ? e.message : "Erreur d'exécution." };
+  } finally {
+    resetAuditActor();
   }
 }
 

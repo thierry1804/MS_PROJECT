@@ -217,7 +217,7 @@ app.put("/api/portfolio", async (req, reply) => {
   void afterLocalSave();
   void detectRaidAssignmentsAndNotify(prisma, accessScope, previousOwners, payload);
   if (!isDesktopMode) broadcastPortfolioChanged(result);
-  return { ok: true };
+  return { ok: true, revision: result.revision };
 });
 
 app.get("/api/audit", async (req, reply) => {

@@ -21,8 +21,8 @@ export async function fetchPortfolio(): Promise<Portfolio | null> {
  */
 export class AccessRevokedError extends Error {}
 
-/** Full replace on the server. Fills in the optional arrays the wire format requires. */
-export async function savePortfolio(portfolio: Portfolio): Promise<void> {
+/** Full replace on the server. Fills in the optional arrays the wire format requires. Resolves to the new revision. */
+export async function savePortfolio(portfolio: Portfolio): Promise<number | undefined> {
   const wire: Portfolio = {
     ...portfolio,
     demands: portfolio.demands ?? [],
@@ -41,6 +41,8 @@ export async function savePortfolio(portfolio: Portfolio): Promise<void> {
     if (res.status === 403) throw new AccessRevokedError(body?.error ?? "Accès retiré.");
     throw new Error(body?.error ?? `PUT /api/portfolio → ${res.status}`);
   }
+  const body = (await res.json().catch(() => null)) as { revision?: number } | null;
+  return body?.revision;
 }
 
 /**

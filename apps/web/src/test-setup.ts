@@ -17,3 +17,9 @@ if (typeof fetch === "undefined") {
     })),
   );
 }
+
+// jsdom/node have no EventSource; the store subscribes to server events on import.
+globalThis.EventSource ??= class {
+  addEventListener() {}
+  close() {}
+} as unknown as typeof EventSource;
