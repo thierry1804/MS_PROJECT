@@ -1,5 +1,6 @@
 import { Fragment, useMemo, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
+import { getCurrentUser } from "../auth";
 import { HealthBadge, ProgressBar, StatusSelect } from "../components/badges";
 import { ConfirmDialog } from "../components/ConfirmDialog";
 import { NewProjectModal } from "../components/NewProjectModal";
@@ -45,6 +46,7 @@ interface UpcomingMilestone {
 export function DashboardView() {
   const portfolio = useStore((s) => s.portfolio);
   const createProject = useStore((s) => s.createProject);
+  const createProjectFor = useStore((s) => s.createProjectFor);
   const updateProject = useStore((s) => s.updateProject);
   const resetPortfolio = useStore((s) => s.resetPortfolio);
   const deleteProject = useStore((s) => s.deleteProject);
@@ -194,10 +196,12 @@ export function DashboardView() {
       {showNew && (
         <NewProjectModal
           onClose={() => setShowNew(false)}
-          onCreate={(draft) => {
-            const id = createProject(draft);
+          onCreate={async (draft, assigneeId) => {
+            const id = assigneeId ? await createProjectFor(draft, assigneeId) : createProject(draft);
             setShowNew(false);
-            navigate(`/projets/${id}`);
+            // A member who assigned the project to someone else can't open it.
+            const user = getCurrentUser();
+            if (!assigneeId || assigneeId === user.id || user.role === "admin") navigate(`/projets/${id}`);
           }}
         />
       )}

@@ -1,10 +1,14 @@
 import { useEffect, useState } from "react";
+import { isDesktopShell } from "../api-url";
+import { getCurrentUser } from "../auth";
 import { todayISO, type ProjectDraft } from "../domain";
+import { fetchAssignableUsers, type AssignableUser } from "../users-api";
 import "../styles/modal.css";
 
 interface Props {
   onClose: () => void;
-  onCreate: (draft: ProjectDraft) => void;
+  /** `assigneeId` is set in web mode; desktop has no accounts. Rejects on failure. */
+  onCreate: (draft: ProjectDraft, assigneeId?: string) => Promise<void> | void;
 }
 
 export function NewProjectModal({ onClose, onCreate }: Props) {
@@ -21,18 +25,43 @@ export function NewProjectModal({ onClose, onCreate }: Props) {
     return () => window.removeEventListener("keydown", onKey);
   }, [onClose]);
 
-  const valid = name.trim().length > 0 && code.trim().length > 0;
+  const withAccounts = !isDesktopShell() && getCurrentUser().id !== null;
+  const me = getCurrentUser().id;
+  const [users, setUsers] = useState<AssignableUser[]>([]);
+  const [assigneeId, setAssigneeId] = useState(me ?? "");
+  const [error, setError] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
 
-  function submit() {
-    if (!valid) return;
-    onCreate({
+  useEffect(() => {
+    if (!withAccounts) return;
+    fetchAssignableUsers()
+      .then(setUsers)
+      .catch((e: Error) => setError(e.message));
+  }, [withAccounts]);
+
+  const valid =
+    name.trim().length > 0 &&
+    code.trim().length > 0 &&
+    (!withAccounts || users.some((u) => u.id === assigneeId));
+
+  async function submit() {
+    if (!valid || saving) return;
+    const draft = {
       code: code.trim(),
       name: name.trim(),
       manager: manager.trim(),
       description: description.trim(),
       budget: Math.max(0, Number(budget) || 0),
       projectStart: start,
-    });
+    };
+    setError(null);
+    setSaving(true);
+    try {
+      await onCreate(draft, withAccounts ? assigneeId : undefined);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Création impossible.");
+      setSaving(false);
+    }
   }
 
   return (
@@ -58,10 +87,23 @@ export function NewProjectModal({ onClose, onCreate }: Props) {
           </div>
 
           <div className="modal-row">
-            <label className="modal-field grow">
-              <span>Chef de projet</span>
-              <input value={manager} onChange={(e) => setManager(e.target.value)} placeholder="Nom du responsable" />
-            </label>
+            {withAccounts ? (
+              <label className="modal-field grow">
+                <span>Affecter à (chef de projet)</span>
+                <select value={assigneeId} onChange={(e) => setAssigneeId(e.target.value)}>
+                  {users.map((u) => (
+                    <option key={u.id} value={u.id}>
+                      {u.id === me ? `Moi-même (${u.label})` : u.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            ) : (
+              <label className="modal-field grow">
+                <span>Chef de projet</span>
+                <input value={manager} onChange={(e) => setManager(e.target.value)} placeholder="Nom du responsable" />
+              </label>
+            )}
             <label className="modal-field">
               <span>Budget (€)</span>
               <input type="number" min={0} value={budget} onChange={(e) => setBudget(e.target.value)} placeholder="0" />
@@ -84,12 +126,17 @@ export function NewProjectModal({ onClose, onCreate }: Props) {
         </div>
 
         <footer className="modal-foot">
-          <span className="modal-hint">Le projet est créé au statut « Cadrage », prêt à recevoir ses tâches.</span>
+          <span className="modal-hint" role={error ? "alert" : undefined}>
+            {error ??
+              (withAccounts && assigneeId !== me && getCurrentUser().role !== "admin"
+                ? "Seul l'utilisateur affecté (et les admins) aura accès à ce projet."
+                : "Le projet est créé au statut « Cadrage », prêt à recevoir ses tâches.")}
+          </span>
           <div className="modal-actions">
             <button className="modal-btn ghost" onClick={onClose}>
               Annuler
             </button>
-            <button className="modal-btn primary" onClick={submit} disabled={!valid}>
+            <button className="modal-btn primary" onClick={submit} disabled={!valid || saving}>
               Créer le projet
             </button>
           </div>

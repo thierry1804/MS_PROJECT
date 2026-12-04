@@ -1,5 +1,6 @@
 import { apiUrl } from "./api-url";
 import type { Role } from "./auth";
+import type { ProjectDraft } from "./domain";
 
 export interface WireUser {
   id: string;
@@ -85,5 +86,26 @@ export async function setProjectAccess(userId: string, projectIds: string[]): Pr
       body: JSON.stringify({ projectIds }),
     }),
     "Mise à jour des accès impossible.",
+  );
+}
+
+export interface AssignableUser {
+  id: string;
+  label: string;
+}
+
+/** Non-admin accounts plus the current user. Any authenticated user. */
+export async function fetchAssignableUsers(): Promise<AssignableUser[]> {
+  return unwrap(await fetch(apiUrl("/api/users/assignable")), "Liste des utilisateurs indisponible.");
+}
+
+export async function createAssignedProject(draft: ProjectDraft, assigneeId: string): Promise<{ id: string }> {
+  return unwrap(
+    await fetch(apiUrl("/api/projects"), {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ...draft, assigneeId }),
+    }),
+    "Création impossible.",
   );
 }

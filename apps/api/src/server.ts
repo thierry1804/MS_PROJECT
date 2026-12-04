@@ -36,6 +36,7 @@ import {
 import { getAccessScope, getClientIp, requireAdmin } from "./access.js";
 import { createUser, deleteUser, listUsers, resolveUserByLabel, updateUser, UserError } from "./users.js";
 import { listAccessForUser, setAccessForUser } from "./project-access.js";
+import { createAssignedProject, listAssignableUsers, ProjectError, type NewProjectInput } from "./projects.js";
 import {
   detectRaidAssignmentsAndNotify,
   listNotifications,
@@ -283,6 +284,27 @@ app.get("/api/users/resolve", async (req, reply) => {
   const { label } = req.query as { label?: string };
   if (!label) return reply.code(400).send({ error: "label requis." });
   return resolveUserByLabel(prisma, label);
+});
+
+app.get("/api/users/assignable", async (req, reply) => {
+  if (isDesktopMode) return reply.code(404).send(DESKTOP_404);
+  if (!req.userId) return reply.code(401).send({ error: "Non authentifié." });
+  return listAssignableUsers(prisma, req.userId);
+});
+
+app.post("/api/projects", async (req, reply) => {
+  if (isDesktopMode) return reply.code(404).send(DESKTOP_404);
+  if (!req.userId) return reply.code(401).send({ error: "Non authentifié." });
+  try {
+    const { id, meta } = await createAssignedProject(prisma, req.userId, (req.body ?? {}) as NewProjectInput);
+    void afterLocalSave();
+    broadcastPortfolioChanged(meta);
+    return { id };
+  } catch (e) {
+    if (e instanceof ProjectError) return reply.code(400).send({ error: e.message });
+    req.log.error(e);
+    return reply.code(500).send({ error: "Création impossible." });
+  }
 });
 
 app.post("/api/users", async (req, reply) => {

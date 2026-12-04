@@ -10,6 +10,8 @@ import type {
   WireSurveyResponse,
 } from "./types.js";
 
+import { unseenProjectIds } from "./projects.js";
+
 const PORTFOLIO_ID = "default";
 
 function readIntArray(value: unknown): number[] {
@@ -352,11 +354,18 @@ export async function replacePortfolio(
     ? (opts.revision ?? existing?.revision ?? 0)
     : (opts.revision ?? (existing?.revision ?? 0) + 1);
   const nextUpdatedAt = opts.updatedAt ?? new Date();
+  // Projects created after this client loaded the portfolio must survive its save.
+  const keep =
+    opts.revision === undefined
+      ? unseenProjectIds(payload.revision, payload.projects.map((p) => p.id))
+      : [];
 
   if (accessScope) {
     await prisma.$transaction(
       async (tx) => {
-        await tx.project.deleteMany({ where: { portfolioId: PORTFOLIO_ID, id: { in: accessScope } } });
+        await tx.project.deleteMany({
+          where: { portfolioId: PORTFOLIO_ID, id: { in: accessScope, notIn: keep } },
+        });
         await createProjectRows(tx, buildProjectCreateData(payload.projects));
         await tx.portfolio.update({
           where: { id: PORTFOLIO_ID },
@@ -370,7 +379,7 @@ export async function replacePortfolio(
 
   await prisma.$transaction(
     async (tx) => {
-    await tx.project.deleteMany({ where: { portfolioId: PORTFOLIO_ID } });
+    await tx.project.deleteMany({ where: { portfolioId: PORTFOLIO_ID, id: { notIn: keep } } });
     await tx.resource.deleteMany({ where: { portfolioId: PORTFOLIO_ID } });
     await tx.demand.deleteMany({ where: { portfolioId: PORTFOLIO_ID } });
     await tx.customFieldDef.deleteMany({ where: { portfolioId: PORTFOLIO_ID } });

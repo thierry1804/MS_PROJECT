@@ -35,6 +35,7 @@ import {
 } from "./domain";
 import { prepareAppendedImport } from "./import";
 import { applyProgressMode } from "./progress";
+import { createAssignedProject } from "./users-api";
 import {
   AccessRevokedError,
   fetchPortfolio,
@@ -146,6 +147,8 @@ interface AppState {
   logTime: (projectId: string, taskId: string, resourceId: string, weekStart: string, days: number) => void;
   /** Create a project from the intake form; returns its generated id. */
   createProject: (draft: ProjectDraft) => string;
+  /** Web mode: server-side creation with an assignee; resolves to the new project id. */
+  createProjectFor: (draft: ProjectDraft, assigneeId: string) => Promise<string>;
   /** Discard all local edits and restore an empty portfolio. */
   resetPortfolio: () => void;
   /** Remove a project entirely from the portfolio. */
@@ -673,6 +676,19 @@ export const useStore = create<AppState>()((set, get) => ({
     });
     set((s) => ({ portfolio: { ...s.portfolio, projects: [...s.portfolio.projects, project] } }));
     void logAudit({ entityType: "project", entityId: id, action: "create", summary: `Projet créé : ${project.name} (${project.code})` });
+    return id;
+  },
+
+  createProjectFor: async (draft, assigneeId) => {
+    // Flush a pending autosave first so the refetch below doesn't drop local edits.
+    if (saveTimer) {
+      clearTimeout(saveTimer);
+      await persistNow(get().portfolio);
+    }
+    const { id } = await createAssignedProject(draft, assigneeId);
+    const remote = await fetchPortfolio();
+    if (remote) applyRemotePortfolio(remote);
+    void logAudit({ entityType: "project", entityId: id, action: "create", summary: `Projet créé : ${draft.name} (${draft.code})` });
     return id;
   },
 
